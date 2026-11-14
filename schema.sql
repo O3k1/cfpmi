@@ -1,0 +1,7 @@
+CREATE TABLE IF NOT EXISTS feedback (
+	id TEXT PRIMARY KEY,
+	text TEXT,
+	sentiment TEXT,
+	summary TEXT,
+	created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
