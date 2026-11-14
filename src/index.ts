@@ -66,11 +66,19 @@ export class FeedbackWorkflow extends WorkflowEntrypoint<Env, FeedbackPayload> {
 		});
 
 		await step.do('save-to-d1', async () => {
-			await this.env.DB.prepare(
-				'INSERT INTO feedback (id, text, sentiment, summary) VALUES (?, ?, ?, ?)'
-			)
-				.bind(id, text, analysis.sentiment, analysis.summary)
-				.run();
+			try {
+				await this.env.DB.prepare(
+					'INSERT INTO feedback (text, sentiment, summary) VALUES (?, ?, ?)'
+				)
+					.bind(text, analysis.sentiment, analysis.summary)
+					.run();
+			} catch {
+				await this.env.DB.prepare(
+					'INSERT INTO feedback (id, text, sentiment, summary) VALUES (?, ?, ?, ?)'
+				)
+					.bind(id, text, analysis.sentiment, analysis.summary)
+					.run();
+			}
 		});
 
 		return { id, ...analysis };
@@ -484,26 +492,29 @@ const DEMO_HTML = `<!DOCTYPE html>
 			try {
 				const res = await fetch('/api/feedback');
 				if (!res.ok) throw new Error('HTTP ' + res.status);
-				const items = await res.json();
+				const data = await res.json();
+				const rows = Array.isArray(data) ? data : (data.items ?? data.results ?? []);
+				const items = (Array.isArray(rows) ? rows : []).slice(0, 20);
 
-				if (!Array.isArray(items) || items.length === 0) {
+				if (items.length === 0) {
 					ledgerContainer.innerHTML = '<div class="empty-state">No feedback entries recorded yet. Submit a sample above to populate the sieve.</div>';
 					return [];
 				}
 
 				ledgerContainer.innerHTML = items
 					.map((item) => {
-						const sentiment = ['positive', 'neutral', 'negative'].includes((item.sentiment || '').toLowerCase())
-							? item.sentiment.toLowerCase()
+						const sentiment = ['positive', 'neutral', 'negative'].includes(String(item.sentiment || '').toLowerCase())
+							? String(item.sentiment).toLowerCase()
 							: 'neutral';
+						const idStr = String(item.id ?? '').slice(0, 8);
 						return \`
 							<article class="ledger-item">
 								<div class="ledger-meta">
 									<span>
 										<span class="badge \${sentiment}">\${escapeHtml(sentiment)}</span>
-										&nbsp;#\${escapeHtml((item.id || '').slice(0, 8))}
+										&nbsp;#\${escapeHtml(idStr)}
 									</span>
-									<time>\${escapeHtml(item.created_at || 'Just now')}</time>
+									<time>\${escapeHtml(item.created_at || 'Recorded in D1')}</time>
 								</div>
 								<p class="summary-line">\${escapeHtml(item.summary || 'Summary pending...')}</p>
 								<blockquote class="raw-text">"\${escapeHtml(item.text || '')}"</blockquote>
@@ -629,7 +640,7 @@ export default {
 			const { results } = await env.DB.prepare(
 				'SELECT * FROM feedback ORDER BY rowid DESC LIMIT 20'
 			).all();
-			return Response.json(results);
+			return Response.json(Array.isArray(results) ? results : []);
 		}
 
 		return Response.json({ error: 'Not Found' }, { status: 404 });
